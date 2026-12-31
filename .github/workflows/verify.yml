@@ -1,0 +1,35 @@
+name: Check optional controller metadata
+on:
+  push:
+    branches: [checks/metadata-16767]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply the patch to 31b01c17f
+        run: |
+          git init -q source
+          git -C source fetch -q --depth=1 https://github.com/mxsm/rocketmq-rust.git 31b01c17fd11d379a6ffe4a86da25e53b9a3cf63
+          git -C source checkout -q --detach FETCH_HEAD
+          git -C source apply ../change.patch
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev cmake protobuf-compiler libprotobuf-dev libssl-dev
+      - name: Test metadata before startup and after election
+        working-directory: source
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_PROFILE_TEST_DEBUG: 0
+          CARGO_INCREMENTAL: 0
+        run: |
+          cargo test -p rocketmq-controller --lib manager_retains_its_injected_remoting_command_factory
+          cargo test -p rocketmq-controller --test controller_request_processor_contract_test controller_request_contract_get_metadata_info
+          cargo doc -p rocketmq-controller --lib --no-deps --document-private-items
+          grep -l "matching configured endpoint" target/doc/rocketmq_controller/controller/trait.Controller.html
