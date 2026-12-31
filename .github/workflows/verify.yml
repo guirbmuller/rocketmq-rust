@@ -1,0 +1,42 @@
+name: Verify the acknowledgment offset before and after a report
+on:
+  push:
+    branches: [checks/replica-16699]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply the patch to 31b01c17f
+        run: |
+          git init -q source
+          git -C source fetch -q --depth=1 https://github.com/mxsm/rocketmq-rust.git 31b01c17fd11d379a6ffe4a86da25e53b9a3cf63
+          git -C source checkout -q --detach FETCH_HEAD
+          git -C source apply ../change.patch
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev cmake protobuf-compiler libprotobuf-dev libssl-dev
+      - name: Check the sentinel and reported offset, then render the unmodified trait implementation
+        working-directory: source
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_PROFILE_TEST_DEBUG: 0
+          CARGO_INCREMENTAL: 0
+        run: |
+          cargo fmt -p rocketmq-store -- --check
+          service=rocketmq-store/src/ha/default_ha_service.rs
+          sed -i '/fn in_sync_replicas_count_requires_slave_ack_to_reach_master_offset()/,/write slave ack offset/ { /service.add_connection(connection).await;/a\        assert_eq!(service.snapshot_acked_replicas().await[0].slave_ack_offset, -1);
+          }' "$service"
+          git diff "$service"
+          git diff "$service" | grep -F '+        assert_eq!(service.snapshot_acked_replicas().await[0].slave_ack_offset, -1);'
+          cargo test -p rocketmq-store --lib in_sync_replicas_count_requires_slave_ack_to_reach_master_offset
+          git restore -- "$service"
+          cargo doc -p rocketmq-store --lib --no-deps --document-private-items
+          grep -l 'until the replica sends its first offset report' target/doc/rocketmq_store/ha/ha_connection/trait.HAConnection.html
+          git diff --name-only
